@@ -1,0 +1,21 @@
+# Private backups, generated archives and local runtime files
+/dist/
+/test/
+/phase1-*
+/phone-check.wav
+/TA100-cn.pdf
+/tools/*
+!/tools/KeyOne/
+!/tools/PhoneConsole/
+/tools/KeyOne/*
+!/tools/KeyOne/KeyOne.cs
+!/tools/KeyOne/Pins.cs
+!/tools/KeyOne/Route.cs
+!/tools/KeyOne/Switch.cs
+!/tools/KeyOne/Match.cs
+!/tools/KeyOne/Tone.cs
+/tools/PhoneConsole/*
+!/tools/PhoneConsole/CallAudio.cs
+!/tools/PhoneConsole/Dial.cs
+!/tools/PhoneConsole/PhoneConsole.cs
+!/tools/PhoneConsole/Recorder.cs
