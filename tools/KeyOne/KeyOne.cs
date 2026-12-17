@@ -25,26 +25,53 @@ partial class KeyOne{
  }
  static void Press(A b){Ready();((InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern)).Invoke();}
  static int owner,audioPid;
- static int AudioProcess(){
-  var app=Process.GetProcessById(owner);
-  var ids=Process.GetProcessesByName("ChatGPT").Where(x=>{try{return x.MainModule.FileName==app.MainModule.FileName;}catch{return false;}}).Select(x=>x.Id).ToArray();
-  for(int pass=0;pass<4;pass++){
+ [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+ [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+ static extern bool QueryFullProcessImageName(IntPtr process,int flags,System.Text.StringBuilder path,ref int length);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ static string ImagePath(int pid){
+  IntPtr handle=OpenProcess(0x1000,false,pid);
+  if(handle==IntPtr.Zero)return null;
+  try{
+   var path=new System.Text.StringBuilder(1024);
+   int length=path.Capacity;
+   return QueryFullProcessImageName(handle,0,path,ref length)?path.ToString():null;
+  }finally{CloseHandle(handle);}
+ }
+ static int FindAudioProcess(bool activeOnly){
+  using(var app=Process.GetProcessById(owner)){
+   string image=ImagePath(app.Id) ?? app.MainModule.FileName;
+   var ids=new System.Collections.Generic.HashSet<int>();
+   foreach(var candidate in Process.GetProcessesByName(app.ProcessName)){
+    using(candidate){
+     try{
+      if(String.Equals(ImagePath(candidate.Id),image,StringComparison.OrdinalIgnoreCase))ids.Add(candidate.Id);
+     }catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
+    }
+   }
    var candidates=new System.Collections.Generic.List<int>();
    using(var e=new MMDeviceEnumerator()){
     foreach(var flow in new[]{DataFlow.Render,DataFlow.Capture})
     foreach(var d in e.EnumerateAudioEndPoints(flow,DeviceState.Active)){
      using(d){
       var ss=d.AudioSessionManager.Sessions;
-      for(int i=0;i<ss.Count;i++){int id=(int)ss[i].GetProcessID;if(ids.Contains(id))candidates.Add(id);}
+      for(int i=0;i<ss.Count;i++){
+       using(var session=ss[i]){
+        int id=(int)session.GetProcessID;
+        if(ids.Contains(id) && (!activeOnly || session.State==NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive))candidates.Add(id);
+       }
+      }
      }
     }
    }
-   foreach(int id in candidates.Concat(new[]{owner}).Concat(ids).Distinct()){
-    try{Route.Apply(id,"read");Note("ChatGPT 窗口 "+owner+" 音频 "+id);return id;}catch(ArgumentException){}catch(COMException){}
+   foreach(int id in (activeOnly?candidates:candidates.Concat(ids)).Distinct()){
+    try{
+     Route.Apply(id,"read");
+     return id;
+    }catch(ArgumentException){}catch(COMException){}
    }
-   Thread.Sleep(350);
+   return 0;
   }
-  throw new Exception("未找到可用的 ChatGPT 音频会话，请重拨 2");
  }
  static bool ours;
  static string[] endNames={"结束通话","挂断","挂断通话","停止通话","结束语音通话","离开通话"};
@@ -95,23 +122,46 @@ partial class KeyOne{
   Note("未找到挂断按钮，请手动检查 Dot");
  }
  static void End(){
-  if(owner==0)return;
+  if(owner==0){FinishIncomingVoice();return;}
   int pid=audioPid;
-  try{if(ours)Hangup();}
+  try{if(ours){if(regularVoice)EndRegularVoice();else Hangup();}}
   finally{
-   owner=0;ours=false;
-   audioPid=0;if(pid!=0){Route.Apply(pid,"end");Note("已恢复 ChatGPT 输出");}
+   owner=0;ours=false;regularVoice=false;
+   audioPid=0;try{if(pid!=0){Route.Apply(pid,"end");Note("已恢复 ChatGPT 输出");}}finally{FinishIncomingVoice();}
   }
  }
  static void Dot(A[] b){
-  var dot=b.SingleOrDefault(x=>x.Current.Name=="Chat酱"||x.Current.Name=="Dot");
-  if(dot==null)throw new Exception("请结束听写并展开 ChatGPT 侧栏");
-  Press(dot);Note("进入 Chat酱");Thread.Sleep(850);
+  bool dotPage=false;
+  for(int attempt=0;attempt<18 && !dotPage;attempt++){
+   Ready();
+   try{
+    b=Buttons();
+    if(b.Count(x=>x.Current.Name=="发起通话")==1){dotPage=true;break;}
+    var link=b.FirstOrDefault(x=>x.Current.Name=="Chat酱"||x.Current.Name=="Dot");
+    if(link!=null){
+     Press(link);dotPage=true;Note("进入 Chat酱");Thread.Sleep(600);break;
+    }
+    var sidebar=b.FirstOrDefault(x=>x.Current.Name=="显示侧边栏"||x.Current.Name=="展开侧边栏");
+    if(sidebar!=null && attempt<3)Press(sidebar);
+   }catch(ElementNotAvailableException){}
+   Thread.Sleep(300);
+  }
+  if(!dotPage)throw new InvalidOperationException("普通 ChatGPT 模式未找到 Chat酱，请检查侧栏");
   for(int i=0;i<8;i++){
    Ready();b=Buttons();
    var call=b.SingleOrDefault(x=>x.Current.Name=="发起通话");
    if(call!=null){
-    Ready();var toggle=(TogglePattern)call.GetCurrentPattern(TogglePattern.Pattern);if(toggle.Current.ToggleState!=ToggleState.Off)throw new Exception("Dot 已在通话或状态未知");audioPid=AudioProcess();Ready();Route.Apply(audioPid,"start");Ready();toggle.Toggle();ours=true;Note("已点击发起通话");Thread.Sleep(950);
+    Ready();var toggle=(TogglePattern)call.GetCurrentPattern(TogglePattern.Pattern);
+    if(toggle.Current.ToggleState!=ToggleState.Off)throw new Exception("Dot 已在通话或状态未知");
+    int existingAudio=FindAudioProcess(false);
+    if(existingAudio!=0)ConnectVoiceOutput(existingAudio);
+    Ready();toggle.Toggle();ours=true;Note("已点击发起通话");
+    for(int j=0;j<40 && audioPid==0 && File.Exists(state);j++){
+     Thread.Sleep(220);
+     int actualAudio=FindAudioProcess(true);
+     if(actualAudio!=0 && File.Exists(state))ConnectVoiceOutput(actualAudio);
+    }
+    Thread.Sleep(300);
     var controls=Buttons().Where(x=>x.Current.Name.Length<18 && System.Text.RegularExpressions.Regex.IsMatch(x.Current.Name,"通话|挂断|麦克风|静音|语音")).ToArray();
     foreach(var x in controls)Note("控件 "+x.Current.Name+" "+string.Join(",",x.GetSupportedPatterns().Select(y=>y.ProgrammaticName)));
     return;
@@ -134,7 +184,6 @@ partial class KeyOne{
  if(b.Any(x=>x.Current.Name=="显示侧边栏"||x.Current.Name=="展开侧边栏")){
   Press(b.First(x=>x.Current.Name=="显示侧边栏"||x.Current.Name=="展开侧边栏"));Thread.Sleep(400);b=Buttons();
  }
- if(key==2){owner=p.Id;try{Dot(b);}finally{if(!ours)End();}return;}
  var mode=b.Single(x=>x.Current.Name.StartsWith("切换模式，当前模式："));
  if(mode.Current.Name.EndsWith("Codex")){
   var expand=(ExpandCollapsePattern)mode.GetCurrentPattern(ExpandCollapsePattern.Pattern);
@@ -144,15 +193,11 @@ partial class KeyOne{
   Press(item);Thread.Sleep(700);
   b=Buttons();
  }
- if(!b.Any(x=>x.Current.Name=="切换模式，当前模式：ChatGPT"))throw new Exception("未进入 ChatGPT");
- if(key>10){OpenPin(key-10);return;} Note("ChatGPT 模式已确认");
- var n=b.Where(x=>x.Current.Name=="新聊天" && x.Current.BoundingRectangle.Width>100).Single();
- Press(n);Note("已调用侧栏新聊天");Thread.Sleep(850);
- for(int j=0;j<16;j++){Ready();b=Buttons();if(b.Any(x=>x.Current.Name=="听写") && b.Any(x=>x.Current.Name=="选择 ChatGPT 模型") && !b.Any(x=>x.Current.Name.StartsWith("跳转到用户消息")))break;Thread.Sleep(300);}
- b=Buttons();
- foreach(var x in b.Where(x=>x.Current.Name=="听写"||x.Current.Name.StartsWith("切换模式")||x.Current.Name=="新聊天"))Note(x.Current.Name+" "+x.Current.BoundingRectangle);
- if(!b.Any(x=>x.Current.Name=="切换模式，当前模式：ChatGPT"||x.Current.Name=="切换模式，当前模式：聊天")){Note("未确认聊天模式，停止");return;}
- targetTitle=null;StartClean();
+ if(!ChatMode(b))throw new Exception("未进入 ChatGPT");
+ if(key==2){owner=p.Id;try{Dot(b);}finally{if(!ours)End();}return;}
+ if(key>10){OpenPin(key-10);return;}
+ owner=p.Id;regularVoice=true;
+ try{StartRegularVoice(b);}finally{if(!ours)End();}
  }
  [STAThread]static void Main(){
  Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
@@ -162,6 +207,7 @@ partial class KeyOne{
  while(!File.Exists("stop.flag")){
  try{
  if(!File.Exists(state)){prefix=false;if(armed)FinishPin();End();}
+ if(TryStartIncomingVoice())prefix=false;
  string s;
  using(var f=new FileStream(log,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
  if(f.Length<pos)pos=0;f.Position=pos;using(var r=new StreamReader(f)){s=r.ReadToEnd();pos=f.Position;}}

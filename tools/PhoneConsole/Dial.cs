@@ -17,12 +17,13 @@ partial class ConsoleForm {
   string dir=Path.GetFullPath(Path.Combine(root,@"..\KeyOne"));
   TextAt(dial,"电话控制台",32,20,480,54,true).Font=new Font(Font.FontFamily,20,FontStyle.Bold);
   var card=Place(dial,new Panel{BackColor=Color.White},34,84,860,124);
-  var line=TextAt(card,"正在检查电话",24,12,790,56,true);
+  var line=TextAt(card,"正在检查电话",24,12,512,56,true);
   line.Font=new Font(Font.FontFamily,16,FontStyle.Bold);line.ForeColor=teal;
-  var desc=TextAt(card,"",24,74,790,36);
+  var desc=TextAt(card,"",24,74,512,36);
+  SetupRingTest(card);
   var key=Place(dial,new Panel{BackColor=Color.White},34,220,860,246);
   var digit=TextAt(key,"1",24,16,62,62,true);digit.BackColor=teal;digit.ForeColor=Color.White;digit.Font=new Font(Font.FontFamily,26);digit.TextAlign=ContentAlignment.MiddleCenter;
-  TextAt(key,"新建 ChatGPT 聊天，挂机发送听写内容",110,26,472,40,true);
+  TextAt(key,"新建 ChatGPT 实时语音对话",110,26,472,40,true);
   var second=TextAt(key,"2",24,98,62,62,true);
   second.TextAlign=digit.TextAlign;second.Font=digit.Font;second.BackColor=teal;second.ForeColor=Color.White;
   TextAt(key,"打开 Dot（Chat酱）并发起通话",110,108,520,40,true);
@@ -30,8 +31,12 @@ partial class ConsoleForm {
   pinKey.BackColor=teal;pinKey.ForeColor=Color.White;pinKey.TextAlign=ContentAlignment.MiddleCenter;
   TextAt(key,"按置顶顺序听写，挂机直接发送",150,181,480,40,true);
   var toggle=Place(key,new Button{BackColor=teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat},658,66,172,48);
+  var callChat=Place(key,new Button{Text="来电接 ChatGPT",BackColor=Color.White,FlatStyle=FlatStyle.Flat},658,125,172,40);
+  callChat.Click+=(s,e)=>RingVoiceFromConsole("chatgpt");
+  var callDot=Place(key,new Button{Text="来电接 Chat酱",BackColor=Color.White,FlatStyle=FlatStyle.Flat},658,176,172,40);
+  callDot.Click+=(s,e)=>RingVoiceFromConsole("dot");
   var summary=TextAt(dial,"",34,467,856,106);
-  TextAt(dial,"按 2 通过听筒对话，挂机自动结束 Dot。按 1 听写，挂机自动发送。每通可选一次。",34,574,868,48);
+  TextAt(dial,"按 1 或 2 可用听筒双向通话，挂机结束语音。置顶拨号在挂机后发送听写。",34,574,868,48);
   Func<bool> active=()=>Process.GetProcessesByName("KeyOne").Any(p=>{p.Dispose();return true;});
   toggle.Click+=(s,e)=>{try{
    if(active())File.WriteAllText(Path.Combine(dir,"stop.flag"),"stop");

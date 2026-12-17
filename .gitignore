@@ -19,3 +19,8 @@
 !/tools/PhoneConsole/Dial.cs
 !/tools/PhoneConsole/PhoneConsole.cs
 !/tools/PhoneConsole/Recorder.cs
+!/tools/PhoneConsole/RingTest.cs
+!/tools/KeyOne/LiveVoice.cs
+!/tools/PhoneConsole/PhoneCallRequest.cs
+!/tools/PhoneConsole/PhoneCallCli.cs
+!/tools/KeyOne/IncomingVoiceCall.cs
