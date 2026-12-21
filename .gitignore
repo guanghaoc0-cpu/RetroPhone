@@ -1,0 +1,25 @@
+# Local build outputs, runtime binaries, recordings, logs and third-party tools
+/dist/
+/test/
+/tools/*
+!/tools/KeyOne/
+!/tools/PhoneConsole/
+/tools/KeyOne/*
+!/tools/KeyOne/AgyVoice.cs
+!/tools/KeyOne/IncomingVoiceCall.cs
+!/tools/KeyOne/KeyOne.cs
+!/tools/KeyOne/LiveVoice.cs
+!/tools/KeyOne/Match.cs
+!/tools/KeyOne/Pins.cs
+!/tools/KeyOne/Route.cs
+!/tools/KeyOne/Switch.cs
+!/tools/KeyOne/Tone.cs
+/tools/PhoneConsole/*
+!/tools/PhoneConsole/CallAudio.cs
+!/tools/PhoneConsole/Dial.cs
+!/tools/PhoneConsole/PhoneCallCli.cs
+!/tools/PhoneConsole/PhoneCallRequest.cs
+!/tools/PhoneConsole/PhoneConsole.cs
+!/tools/PhoneConsole/Recorder.cs
+!/tools/PhoneConsole/RetroPhoneBoot.cs
+!/tools/PhoneConsole/RingTest.cs
