@@ -28,7 +28,15 @@ partial class KeyOne{
  for(int retry=0;;retry++){try{var r=A.FromHandle(win);
  return r.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button)).Cast<A>().Where(x=>!x.Current.IsOffscreen && x.Current.IsEnabled).ToArray();}catch(ElementNotAvailableException){if(retry==5)throw;Thread.Sleep(120);}}
  }
- static void Press(A b){Ready();((InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern)).Invoke();}
+ static void Press(A b){Ready();object pattern;
+ if(b.TryGetCurrentPattern(InvokePattern.Pattern,out pattern)){((InvokePattern)pattern).Invoke();return;}
+ if(b.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern)){((SelectionItemPattern)pattern).Select();return;}
+ if(b.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out pattern)){
+  var expand=(ExpandCollapsePattern)pattern;
+  if(expand.Current.ExpandCollapseState==ExpandCollapseState.Collapsed){expand.Expand();return;}
+ }
+ throw new InvalidOperationException("无法操作界面控件："+b.Current.Name);
+ }
  static int owner,audioPid;
  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -83,7 +91,12 @@ partial class KeyOne{
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  static bool DotLink(A x){
   string name=x.Current.Name;
-  return name=="Chat酱" || name=="Dot" || name.StartsWith("Chat酱 ") || name.StartsWith("Dot ");
+  if(name=="Chat酱" || name=="Dot" || name.StartsWith("Chat酱 ") || name.StartsWith("Dot "))return true;
+  if(!x.Current.ClassName.Contains("sidebar-item"))return false;
+  var parent=TreeWalker.RawViewWalker.GetParent(x);
+  if(parent==null||parent.Current.ControlType!=ControlType.ListItem)return false;
+  name=parent.Current.Name;
+  return name=="Chat酱"||name=="Dot"||name.StartsWith("Chat酱 ")||name.StartsWith("Dot ");
  }
  static void Hangup(){
   Process p=null;
@@ -160,12 +173,20 @@ partial class KeyOne{
     call=b.SingleOrDefault(x=>x.Current.Name=="发起通话");
    }catch(ElementNotAvailableException){Thread.Sleep(250);continue;}
    if(call!=null){
-    Ready();var toggle=(TogglePattern)call.GetCurrentPattern(TogglePattern.Pattern);
-    if(toggle.Current.ToggleState!=ToggleState.Off)throw new Exception("Dot 已在通话或状态未知");
+    Ready();object pattern;
+    if(call.TryGetCurrentPattern(TogglePattern.Pattern,out pattern)&&((TogglePattern)pattern).Current.ToggleState!=ToggleState.Off)throw new Exception("Dot 已在通话或状态未知");
     int existingAudio=FindAudioProcess(true);
     if(existingAudio==0)existingAudio=FindAudioProcess(false);
     if(existingAudio!=0)ConnectVoiceOutput(existingAudio);
-    Ready();toggle.Toggle();ours=true;Note("已点击发起通话");
+    Ready();
+    call=Buttons().SingleOrDefault(x=>x.Current.Name=="发起通话");
+    if(call==null)throw new InvalidOperationException("音频切换后未找到发起通话");
+    if(call.TryGetCurrentPattern(TogglePattern.Pattern,out pattern)){
+     var toggle=(TogglePattern)pattern;
+     if(toggle.Current.ToggleState!=ToggleState.Off)throw new InvalidOperationException("Dot 已在通话或状态未知");
+     toggle.Toggle();
+    }else Press(call);
+    ours=true;Note("已点击发起通话");
     bool audioConfirmed=false;
     int preBoundPid=audioPid,sameHits=0;
     for(int j=0;j<40 && !audioConfirmed && File.Exists(state);j++){

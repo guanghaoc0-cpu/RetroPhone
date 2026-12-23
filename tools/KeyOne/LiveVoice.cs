@@ -14,9 +14,9 @@ partial class KeyOne {
     };
 
     private static readonly string[] voiceEndNames = {
-        "结束语音", "结束语音模式", "结束语音聊天", "停止语音", "退出语音模式",
+        "停止语音聊天", "关闭语音聊天", "结束语音", "结束语音模式", "结束语音聊天", "停止语音", "停止语音模式", "停止语音对话", "停止实时语音", "退出语音模式",
         "退出语音", "结束语音对话", "结束语音通话", "结束通话", "挂断", "离开通话",
-        "退出实时语音", "结束实时语音", "离开语音", "结束对话", "End conversation", "End voice", "End voice mode", "Exit voice mode", "End call", "Leave call", "Disconnect"
+        "退出实时语音", "结束实时语音", "离开语音", "结束对话", "Stop voice chat", "Close voice chat", "End conversation", "End voice", "End voice mode", "Exit voice mode", "End call", "Leave call", "Disconnect"
     };
 
     private static A VoiceExit(A[] buttons) {
@@ -39,7 +39,22 @@ partial class KeyOne {
     private static bool ChatMode(A[] buttons) {
         return buttons.Any(x => x.Current.Name == "切换模式，当前模式：ChatGPT" ||
                                 x.Current.Name == "切换模式，当前模式：聊天" ||
-                                x.Current.Name == "切换模式，当前模式：Chat");
+                                x.Current.Name == "切换模式，当前模式：Chat" ||
+                                x.Current.Name == "Switch mode, current mode: ChatGPT");
+    }
+
+    private static string CurrentDocumentTitle() {
+        var document = A.FromHandle(win).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(A.ControlTypeProperty, ControlType.Document));
+        return document == null ? null : document.Current.Name;
+    }
+
+    private static bool NewChatReady(A[] buttons, string previousTitle) {
+        if (!ChatMode(buttons) || buttons.Any(x => x.Current.Name.StartsWith("跳转到用户消息"))) return false;
+        string title = CurrentDocumentTitle();
+        if (title == null) return false;
+        return !string.Equals(title, previousTitle, StringComparison.Ordinal) ||
+            new[] { "", "ChatGPT", "新聊天", "New chat" }.Contains(title, StringComparer.OrdinalIgnoreCase);
     }
 
     private static bool CodexMode(A[] buttons) { return buttons.Any(x => x.Current.Name == "切换模式，当前模式：Codex" || x.Current.Name == "Switch mode, current mode: Codex"); }
@@ -49,7 +64,8 @@ partial class KeyOne {
             throw new InvalidOperationException("请先结束已有语音通话");
 
         // The desktop client remembers the last Chat or Work tab.
-        if (!pinned) { var chatTab = buttons.SingleOrDefault(x => x.Current.Name == "聊天" || x.Current.Name == "Chat");
+        string previousTitle = null;
+        if (!pinned) { var chatTab = buttons.FirstOrDefault(x => x.Current.Name == "聊天" || x.Current.Name == "Chat");
         if (chatTab != null) {
             object pattern;
             if (chatTab.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) {
@@ -62,18 +78,27 @@ partial class KeyOne {
             buttons = Buttons();
         }
 
-        var newChat = buttons.Single(x => x.Current.Name == "新聊天" && x.Current.BoundingRectangle.Width > 100);
-        Press(newChat);
-        Note("已打开普通 ChatGPT 新聊天"); }
+        previousTitle = CurrentDocumentTitle();
+        var newChats = buttons.Where(x => (x.Current.Name == "新聊天" || x.Current.Name == "New chat") &&
+            x.Current.BoundingRectangle.Width > 100).ToArray();
+        if (newChats.Length == 1) Press(newChats[0]);
+        else {
+            Ready();
+            if (GetForegroundWindow() != win) {
+                SetForegroundWindow(win);
+                Thread.Sleep(180);
+            }
+            if (GetForegroundWindow() != win) throw new InvalidOperationException("ChatGPT 未处于前台，无法安全新建聊天");
+            System.Windows.Forms.SendKeys.SendWait("^n");
+        }
+        Note("已请求新建普通 ChatGPT 聊天"); }
 
         for (int attempt = 0; attempt < 24; attempt++) {
             Thread.Sleep(300);
             Ready();
             try {
                 buttons = Buttons();
-                if (pinned ? !Same() : !ChatMode(buttons) || buttons.Any(x => x.Current.Name.StartsWith("跳转到用户消息")))
-                    continue;
-                if (!pinned && !buttons.Any(x => x.Current.Name == "选择 ChatGPT 模型" || x.Current.Name == "Choose ChatGPT model"))
+                if (pinned ? !Same() : !NewChatReady(buttons, previousTitle))
                     continue;
 
                 var starts = buttons.Where(x => voiceStartNames.Contains(x.Current.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
@@ -88,10 +113,11 @@ partial class KeyOne {
             else Note("等待语音启动后绑定音频会话");
             // The audio switch may refresh the UI, so reacquire the control before invoking it.
             buttons = Buttons();
-            if ((pinned ? !Same() : !ChatMode(buttons)) || VoiceExit(buttons) != null ||
-                (!pinned && buttons.Any(x => x.Current.Name.StartsWith("跳转到用户消息"))))
+            if ((pinned ? !Same() : !NewChatReady(buttons, previousTitle)) || VoiceExit(buttons) != null)
                 throw new InvalidOperationException("语音页面已变化");
-            var start = buttons.Single(x => voiceStartNames.Contains(x.Current.Name, StringComparer.OrdinalIgnoreCase));
+            var startsNow = buttons.Where(x => voiceStartNames.Contains(x.Current.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (startsNow.Length != 1) throw new InvalidOperationException("语音切换后实时语音入口不明确");
+            var start = startsNow[0];
             Press(start);
             ours = true;
             Note("已请求启动 ChatGPT 实时语音");
