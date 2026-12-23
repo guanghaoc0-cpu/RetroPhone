@@ -19,7 +19,7 @@
 
 | 客户端 | 本机核对版本 | 验证情况 |
 | --- | --- | --- |
-| ChatGPT / Codex / Dot Windows 桌面 App | `26.1218.6710.0`（Windows 应用包版本） | 新版 UI Automation 导航修复；Chat酱入口、01–09 置顶列表已在实际窗口验证；1、2 修复后听筒实测待确认 |
+| ChatGPT / Codex / Dot Windows 桌面 App | `26.1218.6710.0`（Windows 应用包版本） | 新版 UI Automation 导航修复；Chat酱入口、01–09 置顶列表已在实际窗口验证；1、2 修复后已由用户实机确认可用 |
 | Antigravity（AGY）Windows 桌面 App | `44.9.1`（Windows 文件版本 `2.42.0`） | 3、11、13 已有实体电话语音与挂机恢复记录；主动来电 `agy` 完整实机验收待确认 |
 
 客户端升级后，可能需要同步更新控件名称和层级。本版本兼容新版 ChatGPT 的无名称新聊天按钮以及 Chat酱 的父级列表项结构。
