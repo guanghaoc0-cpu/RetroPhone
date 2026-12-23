@@ -3,7 +3,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 internal sealed class PhoneCallRequest {
     private static readonly string Home = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "PhoneConsole"));
@@ -29,7 +31,7 @@ internal sealed class PhoneCallRequest {
         }
     }
 
-    internal static bool ValidMode(string mode) { return mode == "chatgpt" || mode == "dot"; }
+    internal static bool ValidMode(string mode) { return mode == "chatgpt" || mode == "dot" || mode == "agy"; }
 
     internal static PhoneCallRequest Read(string path) {
         var lines = File.ReadAllLines(path);
@@ -53,17 +55,55 @@ internal sealed class PhoneCallRequest {
         } finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int length);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    private static string ProcessImagePath(int pid) {
+        IntPtr handle = OpenProcess(0x1000, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try {
+            var buffer = new StringBuilder(1024);
+            int length = buffer.Capacity;
+            return QueryFullProcessImageName(handle, 0, buffer, ref length) ? buffer.ToString() : null;
+        } finally { CloseHandle(handle); }
+    }
+
     internal void Status(string status) {
-        File.AppendAllText(StatusPath, DateTime.UtcNow.ToString("o") + " " + Id + " " + status + Environment.NewLine);
+        string line = DateTime.UtcNow.ToString("o") + " " + Id + " " + status + Environment.NewLine;
+        using (var mutex = new Mutex(false, "RetroPhoneCallStatus")) {
+            bool acquired = false;
+            try {
+                try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(2)); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) throw new TimeoutException("Timed out waiting for RetroPhoneCallStatus lock.");
+                using (var stream = new FileStream(StatusPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false))) {
+                    writer.Write(line);
+                }
+            } finally {
+                if (acquired) mutex.ReleaseMutex();
+            }
+        }
     }
 
     internal static bool Running(string app, string relativeDirectory) {
         string path = Path.GetFullPath(Path.Combine(Home, relativeDirectory, app + ".exe"));
+        int sessionId;
+        using (var current = Process.GetCurrentProcess()) sessionId = current.SessionId;
         var processes = Process.GetProcessesByName(app);
         try {
             return processes.Any(p => {
-                try { return string.Equals(p.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase); }
-                catch (System.ComponentModel.Win32Exception) { return false; }
+                try {
+                    if (p.SessionId != sessionId) return false;
+                    string image = ProcessImagePath(p.Id) ?? p.MainModule.FileName;
+                    return string.Equals(image, path, StringComparison.OrdinalIgnoreCase);
+                } catch (System.ComponentModel.Win32Exception) { return false; }
                 catch (InvalidOperationException) { return false; }
             });
         } finally { foreach (var process in processes) process.Dispose(); }

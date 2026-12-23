@@ -23,4 +23,17 @@
 !/tools/KeyOne/LiveVoice.cs
 !/tools/PhoneConsole/PhoneCallRequest.cs
 !/tools/PhoneConsole/PhoneCallCli.cs
+!/tools/PhoneConsole/RetroPhoneBoot.cs
 !/tools/KeyOne/IncomingVoiceCall.cs
+!/tools/KeyOne/AgyVoice.cs
+
+# Promo video workspace: keep docs/scripts/source, ignore media & binaries
+/宣传视频/01-原始素材/*
+/宣传视频/02-双向录音/*
+/宣传视频/03-剪辑工程/*
+/宣传视频/04-成片输出/*
+!/宣传视频/*/.gitkeep
+/宣传视频/tools/ffmpeg/
+/宣传视频/tools/DualRecorder/*.exe
+/宣传视频/tools/DualRecorder/*.dll
+/宣传视频/tools/DualRecorder/*.pdb

@@ -4,10 +4,15 @@ using System.IO;
 partial class KeyOne {
     private static PhoneCallRequest activeIncoming;
 
+    private static void TryStatus(PhoneCallRequest request, string status) {
+        try { request.Status(status); }
+        catch (Exception ex) { Note("状态写入失败 " + status + ": " + ex.Message); }
+    }
+
     private static void FinishIncomingVoice() {
         var previous = activeIncoming;
         activeIncoming = null;
-        if (previous != null) previous.Status("phone_ended");
+        if (previous != null) TryStatus(previous, "phone_ended");
     }
 
     private static bool TryStartIncomingVoice() {
@@ -23,12 +28,17 @@ partial class KeyOne {
         }
         try {
             Ready();
-            request.Status("starting_voice_" + request.Mode);
-            Run(request.Mode == "dot" ? 2 : 1);
+            TryStatus(request, "starting_voice_" + request.Mode);
+            if (request.Mode == "agy") {
+                if (!string.IsNullOrEmpty(request.Greeting)) RunAgyConversation(request.Greeting);
+                else RunAgy();
+            } else {
+                Run(request.Mode == "dot" ? 2 : 1);
+            }
             if (ours) activeIncoming = request;
-            request.Status(ours ? "voice_started" : "voice_start_unconfirmed");
+            TryStatus(request, ours ? "voice_started" : "voice_start_unconfirmed");
         } catch {
-            request.Status("voice_failed");
+            TryStatus(request, "voice_failed");
             throw;
         }
         return true;

@@ -50,8 +50,8 @@ function Copy-Source($subdirectory, $destination, $files) {
     }
 }
 $consoleSources = @('PhoneConsole.cs','Recorder.cs','Dial.cs','RingTest.cs','PhoneCallRequest.cs')
-$keySources = @('KeyOne.cs','Route.cs','Pins.cs','LiveVoice.cs','IncomingVoiceCall.cs')
-Copy-Source PhoneConsole $consolePath ($consoleSources + @('CallAudio.cs','PhoneCallCli.cs'))
+$keySources = @('KeyOne.cs','Route.cs','Pins.cs','LiveVoice.cs','IncomingVoiceCall.cs','AgyVoice.cs')
+Copy-Source PhoneConsole $consolePath ($consoleSources + @('CallAudio.cs','PhoneCallCli.cs','RetroPhoneBoot.cs'))
 Copy-Source PhoneConsole $keyPath @('PhoneCallRequest.cs')
 Copy-Source KeyOne $keyPath ($keySources + @('Switch.cs','Match.cs','Tone.cs'))
 function Compile($directory, $output, $sources, $options = @()) {
@@ -67,6 +67,7 @@ Copy-Item -LiteralPath (Join-Path $consolePath 'CallStart.exe') -Destination (Jo
 $uia = @('UIAutomationClient','UIAutomationTypes','WindowsBase') | ForEach-Object { '/reference:' + (Join-Path $framework "WPF\$_.dll") }
 Compile $keyPath KeyOne.exe ($keySources + 'PhoneCallRequest.cs') (@('/target:winexe') + $uia)
 Compile $consolePath PhoneCall.exe @('PhoneCallCli.cs','PhoneCallRequest.cs')
+Compile $consolePath RetroPhoneBoot.exe @('RetroPhoneBoot.cs','PhoneCallRequest.cs') @('/target:winexe')
 foreach ($name in @('Switch','Match','Tone')) { Compile $keyPath "$name.exe" @("$name.cs") }
 New-Item -ItemType Directory -Path (Join-Path $keyPath 'before-return') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $outputRoot

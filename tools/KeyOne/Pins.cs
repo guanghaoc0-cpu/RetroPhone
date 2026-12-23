@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.IO;
@@ -7,9 +7,36 @@ using A=System.Windows.Automation.AutomationElement;
 partial class KeyOne{
  static string targetTitle;
  static bool armed; static int[] sessionButton;
+ static A PinRow(A item){
+  var walker=TreeWalker.RawViewWalker;
+  for(var parent=walker.GetParent(item);parent!=null;parent=walker.GetParent(parent)){
+   var ct=parent.Current.ControlType;
+   if((ct==ControlType.Button || ct==ControlType.Group) && parent.Current.ClassName.Contains("sidebar-item"))return parent;
+  }
+  return null;
+ }
  static A[] Pins(){
- var b=A.FromHandle(win).FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button)).Cast<A>().ToArray();
- return Enumerable.Range(1,b.Length-1).Where(i=>b[i].Current.Name=="取消置顶聊天" && b[i-1].Current.ClassName.Contains("sidebar-item")).Select(i=>b[i-1]).Take(9).ToArray();
+  var elements=A.FromHandle(win).FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button)).Cast<A>().ToArray();
+  var heading=Array.FindIndex(elements,x=>x.Current.Name=="置顶"||x.Current.Name=="Pinned");
+  if(heading<0)return new A[0];
+  var result=new System.Collections.Generic.List<A>();
+  for(int i=heading+1;i<elements.Length && result.Count<9;i++){
+   var button=elements[i];
+   if(button.Current.Name=="项目"||button.Current.Name=="Projects"||button.Current.Name=="聊天"||button.Current.Name=="Chats"||button.Current.Name=="近期"||button.Current.Name=="最近"||button.Current.Name=="Recents"||button.Current.Name=="Recent")break;
+   if(!new[]{"取消置顶聊天","取消置顶","取消置顶对话","取消置顶线程","Unpin","Unpin conversation","Unpin thread"}.Contains(button.Current.Name))continue;
+   var row=PinRow(button);
+   if(row==null)continue;
+   A target=null;
+   if(row.Current.ControlType==ControlType.Button){
+    target=row;
+   }else{
+    var targets=row.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button)).Cast<A>().Where(x=>Title(x)==Title(row) && x.Current.ClassName.Contains("sidebar-item")).ToArray();
+    if(targets.Length==1)target=targets[0];
+    else break;
+   }
+   if(target!=null && !result.Any(r=>Automation.Compare(r,target)))result.Add(target);
+  }
+  return result.ToArray();
  }
  static string Title(A x){return System.Text.RegularExpressions.Regex.Replace(x.Current.Name," 新$","");}
  static void StartClean(){
@@ -63,7 +90,10 @@ partial class KeyOne{
  return b.Any(x=>x.Current.Name=="选择 ChatGPT 模型") && !b.Any(x=>x.Current.Name.StartsWith("跳转到用户消息")) && !b.Any(x=>x.Current.ClassName.Contains("color-text-emphasis") && x.Current.ClassName.Contains("sidebar-item") && x.Current.Name!="新聊天");
  }
  var matches=Pins().Where(x=>Title(x)==targetTitle).ToArray();
- return matches.Length==1 && matches[0].Current.ClassName.Contains("color-text-emphasis");
+ if(matches.Length!=1)return false;
+ if(matches[0].Current.ClassName.Contains("color-text-emphasis"))return true;
+ var row=PinRow(matches[0]);
+ return row!=null && row.Current.ClassName.Contains("color-text-emphasis");
  }
  static A Editor(){
  var walker=TreeWalker.ControlViewWalker;
@@ -78,18 +108,32 @@ partial class KeyOne{
  var box=Editor();
  return ((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.Trim(' ','\r','\n','\t','\u200b');
  }
+ static void ExpandPinnedIfCollapsed(){
+  try{
+   var header=A.FromHandle(win).FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button)).Cast<A>().FirstOrDefault(x=>x.Current.Name=="置顶"||x.Current.Name=="Pinned");
+   if(header==null)return;
+   object pat;
+   if(header.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out pat)){
+    var ec=(ExpandCollapsePattern)pat;
+    if(ec.Current.ExpandCollapseState==ExpandCollapseState.Collapsed){ec.Expand();Thread.Sleep(300);}
+   }
+  }catch(ElementNotAvailableException){}
+ }
  static void OpenPin(int number){
+ ExpandPinnedIfCollapsed();
  var pins=Pins();
  if(number>pins.Length){Note("置顶编号不存在或列表折叠");return;}
  var pin=pins[number-1];targetTitle=Title(pin);
- if(pin.Current.IsOffscreen)((ScrollItemPattern)pin.GetCurrentPattern(ScrollItemPattern.Pattern)).ScrollIntoView();
- Press(pin);Note("已选择置顶 0"+number);Thread.Sleep(1100);
+ if(pin.Current.IsOffscreen){
+  object sp;
+  if(pin.TryGetCurrentPattern(ScrollItemPattern.Pattern,out sp)){((ScrollItemPattern)sp).ScrollIntoView();Thread.Sleep(180);}
+ }
+ Press(pin);Note("已选择置顶 0"+number+" ("+targetTitle+")");Thread.Sleep(900);
  for(int i=0;i<16;i++){
- Ready();var b=Buttons();var mic=b.FirstOrDefault(x=>x.Current.Name=="听写");
- if(mic!=null && Same()){try{Editor();}catch(InvalidOperationException){Thread.Sleep(250);continue;}StartClean();return;}
+ Ready();try{var b=Buttons();if(Same()){StartRegularVoice(b,true);return;}}catch(ElementNotAvailableException){}
  Thread.Sleep(350);
  }
- Note("未确认空白输入框，停止");
+ Note("未确认左侧置顶会话，停止");
  }
  static void FinishPin(){
  armed=false;

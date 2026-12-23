@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading;
 using System.Diagnostics;
@@ -13,7 +13,12 @@ partial class KeyOne{
  [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr w);
  [DllImport("user32.dll")]static extern bool ShowWindow(IntPtr w,int n);
  [DllImport("user32.dll")]static extern bool IsIconic(IntPtr w);
- static void Note(string s){File.AppendAllText("events.txt",DateTime.Now.ToString("HH:mm:ss ")+s+Environment.NewLine);}
+ static void Note(string s){
+  try{
+   using(var fs=new FileStream("events.txt",FileMode.Append,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete))
+   using(var sw=new StreamWriter(fs,new System.Text.UTF8Encoding(false)))sw.WriteLine(DateTime.Now.ToString("HH:mm:ss ")+s);
+  }catch(IOException){}
+ }
  static void Ready(){
  if(!File.Exists(state)||File.Exists("stop.flag"))throw new Exception("未接通");
  using(var e=new MMDeviceEnumerator())using(var d=e.GetDefaultAudioEndpoint(DataFlow.Capture,Role.Multimedia))
@@ -23,7 +28,15 @@ partial class KeyOne{
  for(int retry=0;;retry++){try{var r=A.FromHandle(win);
  return r.FindAll(TreeScope.Descendants,new PropertyCondition(A.ControlTypeProperty,ControlType.Button)).Cast<A>().Where(x=>!x.Current.IsOffscreen && x.Current.IsEnabled).ToArray();}catch(ElementNotAvailableException){if(retry==5)throw;Thread.Sleep(120);}}
  }
- static void Press(A b){Ready();((InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern)).Invoke();}
+ static void Press(A b){Ready();object pattern;
+ if(b.TryGetCurrentPattern(InvokePattern.Pattern,out pattern)){((InvokePattern)pattern).Invoke();return;}
+ if(b.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern)){((SelectionItemPattern)pattern).Select();return;}
+ if(b.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out pattern)){
+  var expand=(ExpandCollapsePattern)pattern;
+  if(expand.Current.ExpandCollapseState==ExpandCollapseState.Collapsed){expand.Expand();return;}
+ }
+ throw new InvalidOperationException("无法操作界面控件："+b.Current.Name);
+ }
  static int owner,audioPid;
  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -78,7 +91,12 @@ partial class KeyOne{
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  static bool DotLink(A x){
   string name=x.Current.Name;
-  return name=="Chat酱" || name=="Dot" || name.StartsWith("Chat酱 正在通话") || name.StartsWith("Dot 正在通话");
+  if(name=="Chat酱" || name=="Dot" || name.StartsWith("Chat酱 ") || name.StartsWith("Dot "))return true;
+  if(!x.Current.ClassName.Contains("sidebar-item"))return false;
+  var parent=TreeWalker.RawViewWalker.GetParent(x);
+  if(parent==null||parent.Current.ControlType!=ControlType.ListItem)return false;
+  name=parent.Current.Name;
+  return name=="Chat酱"||name=="Dot"||name.StartsWith("Chat酱 ")||name.StartsWith("Dot ");
  }
  static void Hangup(){
   Process p=null;
@@ -124,10 +142,10 @@ partial class KeyOne{
  static void End(){
   if(owner==0){FinishIncomingVoice();return;}
   int pid=audioPid;
-  try{if(ours){if(regularVoice)EndRegularVoice();else Hangup();}}
+  try{if(ours){if(agyVoice)EndAgyVoice();else if(regularVoice)EndRegularVoice();else Hangup();}}
   finally{
-   owner=0;ours=false;regularVoice=false;
-   audioPid=0;try{if(pid!=0){Route.Apply(pid,"end");Note("已恢复 ChatGPT 输出");}}finally{FinishIncomingVoice();}
+   owner=0;ours=false;regularVoice=false;agyVoice=false;
+   audioPid=0;try{if(pid!=0){Route.Apply(pid,"end");Note("已恢复应用输出");}}finally{FinishIncomingVoice();}
   }
  }
  static void Dot(A[] b){
@@ -137,7 +155,7 @@ partial class KeyOne{
    try{
     b=Buttons();
     if(b.Count(x=>x.Current.Name=="发起通话")==1){dotPage=true;break;}
-    var link=b.FirstOrDefault(x=>x.Current.Name=="Chat酱"||x.Current.Name=="Dot");
+    var link=b.FirstOrDefault(DotLink);
     if(link!=null){
      Press(link);dotPage=true;Note("进入 Chat酱");Thread.Sleep(600);break;
     }
@@ -148,18 +166,40 @@ partial class KeyOne{
   }
   if(!dotPage)throw new InvalidOperationException("普通 ChatGPT 模式未找到 Chat酱，请检查侧栏");
   for(int i=0;i<8;i++){
-   Ready();b=Buttons();
-   var call=b.SingleOrDefault(x=>x.Current.Name=="发起通话");
+   Ready();
+   A call;
+   try{
+    b=Buttons();
+    call=b.SingleOrDefault(x=>x.Current.Name=="发起通话");
+   }catch(ElementNotAvailableException){Thread.Sleep(250);continue;}
    if(call!=null){
-    Ready();var toggle=(TogglePattern)call.GetCurrentPattern(TogglePattern.Pattern);
-    if(toggle.Current.ToggleState!=ToggleState.Off)throw new Exception("Dot 已在通话或状态未知");
-    int existingAudio=FindAudioProcess(false);
+    Ready();object pattern;
+    if(call.TryGetCurrentPattern(TogglePattern.Pattern,out pattern)&&((TogglePattern)pattern).Current.ToggleState!=ToggleState.Off)throw new Exception("Dot 已在通话或状态未知");
+    int existingAudio=FindAudioProcess(true);
+    if(existingAudio==0)existingAudio=FindAudioProcess(false);
     if(existingAudio!=0)ConnectVoiceOutput(existingAudio);
-    Ready();toggle.Toggle();ours=true;Note("已点击发起通话");
-    for(int j=0;j<40 && audioPid==0 && File.Exists(state);j++){
+    Ready();
+    call=Buttons().SingleOrDefault(x=>x.Current.Name=="发起通话");
+    if(call==null)throw new InvalidOperationException("音频切换后未找到发起通话");
+    if(call.TryGetCurrentPattern(TogglePattern.Pattern,out pattern)){
+     var toggle=(TogglePattern)pattern;
+     if(toggle.Current.ToggleState!=ToggleState.Off)throw new InvalidOperationException("Dot 已在通话或状态未知");
+     toggle.Toggle();
+    }else Press(call);
+    ours=true;Note("已点击发起通话");
+    bool audioConfirmed=false;
+    int preBoundPid=audioPid,sameHits=0;
+    for(int j=0;j<40 && !audioConfirmed && File.Exists(state);j++){
      Thread.Sleep(220);
      int actualAudio=FindAudioProcess(true);
-     if(actualAudio!=0 && File.Exists(state))ConnectVoiceOutput(actualAudio);
+     if(actualAudio!=0 && File.Exists(state)){
+      if(actualAudio!=audioPid){
+       ConnectVoiceOutput(actualAudio);
+       audioConfirmed=(audioPid==actualAudio);
+      }else if(preBoundPid==0 || ++sameHits>=4){
+       audioConfirmed=true;
+      }
+     }
     }
     Thread.Sleep(300);
     var controls=Buttons().Where(x=>x.Current.Name.Length<18 && System.Text.RegularExpressions.Regex.IsMatch(x.Current.Name,"通话|挂断|麦克风|静音|语音")).ToArray();
@@ -184,6 +224,7 @@ partial class KeyOne{
  if(b.Any(x=>x.Current.Name=="显示侧边栏"||x.Current.Name=="展开侧边栏")){
   Press(b.First(x=>x.Current.Name=="显示侧边栏"||x.Current.Name=="展开侧边栏"));Thread.Sleep(400);b=Buttons();
  }
+ if(key>10){owner=p.Id;regularVoice=true;try{OpenPin(key-10);}finally{if(!ours)End();}return;}
  var mode=b.Single(x=>x.Current.Name.StartsWith("切换模式，当前模式："));
  if(mode.Current.Name.EndsWith("Codex")){
   var expand=(ExpandCollapsePattern)mode.GetCurrentPattern(ExpandCollapsePattern.Pattern);
@@ -195,7 +236,7 @@ partial class KeyOne{
  }
  if(!ChatMode(b))throw new Exception("未进入 ChatGPT");
  if(key==2){owner=p.Id;try{Dot(b);}finally{if(!ours)End();}return;}
- if(key>10){OpenPin(key-10);return;}
+
  owner=p.Id;regularVoice=true;
  try{StartRegularVoice(b);}finally{if(!ours)End();}
  }
@@ -203,27 +244,56 @@ partial class KeyOne{
  Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
  bool first;using(var m=new Mutex(true,"RetroPhoneKeyOne",out first)){
  if(!first)return;
- File.Delete("stop.flag");long pos=new FileInfo(log).Length;Note("启动");bool prefix=false;
+ File.Delete("stop.flag");
+ if(!File.Exists(state)){string recovered=Route.RecoverOrphan();if(recovered!=null)Note(recovered);}
+ long pos=File.Exists(log)?new FileInfo(log).Length:0;string lineBuffer="";Note("启动");char prefix='\0';long prefixAt=0;
  while(!File.Exists("stop.flag")){
  try{
- if(!File.Exists(state)){prefix=false;if(armed)FinishPin();End();}
- if(TryStartIncomingVoice())prefix=false;
- string s;
- using(var f=new FileStream(log,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
- if(f.Length<pos)pos=0;f.Position=pos;using(var r=new StreamReader(f)){s=r.ReadToEnd();pos=f.Position;}}
- foreach(System.Text.RegularExpressions.Match digit in System.Text.RegularExpressions.Regex.Matches(s,"Received DTMF digit ([0-9*#]),")){
+ if(!File.Exists(state)){prefix='\0';prefixAt=0;if(armed)FinishPin();End();}
+ if(TryStartIncomingVoice()){prefix='\0';prefixAt=0;}
+ string s="";
+ if(!File.Exists(log)){pos=0;lineBuffer="";}
+ else{
+  using(var f=new FileStream(log,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+  if(f.Length<pos){pos=0;lineBuffer="";}f.Position=pos;using(var r=new StreamReader(f)){s=r.ReadToEnd();pos=f.Position;}}
+ }
+ string completed="";
+ if(s.Length>0){
+  lineBuffer+=s;
+  int nl=lineBuffer.LastIndexOf('\n');
+  if(nl>=0){completed=lineBuffer.Substring(0,nl+1);lineBuffer=lineBuffer.Substring(nl+1);}
+  if(lineBuffer.Length>64*1024)lineBuffer="";
+ }
+ foreach(System.Text.RegularExpressions.Match digit in System.Text.RegularExpressions.Regex.Matches(completed,"Received DTMF digit ([0-9*#]),")){
  if(!File.Exists(state)){for(int j=0;j<10 && !File.Exists(state);j++)Thread.Sleep(100);}
  if(!File.Exists(state)||ours)break;
  if(armed){
   if(Buttons().Any(x=>x.Current.Name=="取消听写"||x.Current.Name=="停止听写")){Note("正在听写，请先取消再重拨");break;}
   armed=false;
  }
- int key=digit.Groups[1].Value[0]-'0';
- if(!prefix && key==0){prefix=true;Note("等待第 2 位，挂机前有效");continue;}
- bool hadPrefix=prefix;prefix=false;
- if(hadPrefix && key>=1 && key<=9)key+=10;
- else if(hadPrefix || (key!=1 && key!=2)){Note("无效号码");break;}
- Note("拨号 "+(hadPrefix?"0"+(key-10):key.ToString()));Run(key);
+ char ch=digit.Groups[1].Value[0];
+ if(prefix=='0'){
+  prefix='\0';prefixAt=0;
+  if(ch=='*'||ch=='#'){Note("已取消拨号前缀");continue;}
+  if(ch>='1' && ch<='9'){Note("拨号 0"+ch);Run(10+(ch-'0'));}
+  else{Note("无效号码");break;}
+ }else if(prefix=='1'){
+  prefix='\0';prefixAt=0;
+  if(ch=='#'){Note("拨号 1");Run(1);}
+  else if(ch=='*'){Note("已取消拨号前缀");continue;}
+  else if(ch>='1' && ch<='9'){Note("拨号 1"+ch);RunAgyPin(ch-'0');}
+  else{Note("无效号码");break;}
+ }else{
+  if(ch=='0'){prefix='0';prefixAt=0;Note("等待第 2 位，挂机前有效");continue;}
+  if(ch=='1'){prefix='1';prefixAt=DateTime.UtcNow.Ticks;Note("等待第 2 位（1 秒内或按 # 拨 1）");continue;}
+  if(ch=='2'){Note("拨号 2");Run(2);}
+  else if(ch=='3'){Note("拨号 3");RunAgy();}
+  else{Note("无效号码");break;}
+ }
+ }
+ if(prefix=='1' && (DateTime.UtcNow.Ticks-prefixAt)>=TimeSpan.FromSeconds(1).Ticks){
+  prefix='\0';prefixAt=0;
+  if(File.Exists(state) && !ours && !armed){Note("拨号 1");Run(1);}
  } }catch(Exception ex){Note(ex.GetType().Name+" "+ex.Message);Thread.Sleep(500);}
  Thread.Sleep(160);
  }End();Note("停止");
